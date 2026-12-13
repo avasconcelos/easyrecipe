@@ -355,11 +355,39 @@ local function PlaceLines(lines, source, indent)
     end
 end
 
+-- The creature type of beasts, as the client names it. Only beasts have a
+-- real family (Bear, Spider): some clients answer one for other types too
+-- ("Humanoid: Incubus"), which is ignored.
+local BEAST_TYPES = { Beast = true, Fera = true }
+
+local function BeastFamily(source)
+    if source.family and source.ctype and BEAST_TYPES[source.ctype] then return source.family end
+end
+
 -- A beast and what it drops: under a place, with where on the map it was
 -- last looted there; under its kind, with every place it was found.
 local function BeastLine(lines, key, indent, at, withPlaces)
     local source = ns.LootSource(key)
-    local text = ns.SourceName(key, source) .. Position(at)
+    if source.kind == "fish" then
+        -- Under a zone's "Fishing", the fish themselves: a "Fishing: <zone>"
+        -- line would only repeat the two headers above it.
+        if not withPlaces then
+            ItemLines(lines, source, indent, 0)
+            return
+        end
+        -- By type, the fishing spots of every zone are together: named by zone.
+        local text = ns.PlaceLabel(source.name or "?")
+            .. Gray("(" .. L.BOOK_LOOTED:format(source.looted) .. ")")
+        if Header(lines, text, { 1, 1, 1 }, key, false, indent) then
+            ItemLines(lines, source, indent + 1, 0)
+        end
+        return
+    end
+    local text = ns.SourceName(key, source)
+    -- A beast's family, in gray after its name: Grizzled Bear (Bear).
+    local family = BeastFamily(source)
+    if family then text = text .. Gray("(" .. family .. ")") end
+    text = text .. Position(at)
     text = text .. Gray("(" .. L.BOOK_LOOTED:format(source.looted) .. ")")
     if Header(lines, text, { 1, 1, 1 }, key, false, indent) then
         if withPlaces then PlaceLines(lines, source, indent + 1) end
@@ -367,10 +395,11 @@ local function BeastLine(lines, key, indent, at, withPlaces)
     end
 end
 
--- What kind of creature a source is: its type, and the family of beasts.
+-- The group a source is listed under: its creature type only (every beast
+-- together, every humanoid together), fishing, or gathering.
 local function Kind(source)
     if source.kind == "fish" then return L.BOOK_FISHING end
-    if source.ctype and source.family then return source.ctype .. ": " .. source.family end
+    if source.kind == "node" then return L.BOOK_GATHERING end
     return source.ctype or L.BOOK_NO_TYPE
 end
 
@@ -438,12 +467,21 @@ local function PlaceView(lines, found)
         local count = #SortedKeys(keys)
         local trash = { "zone", zone }
         if Header(lines, ns.PlaceLabel(zone) .. Gray("(" .. count .. ")"), GOLD, "zone:" .. zone, false, 0, nil, trash) then
-            -- Beasts found where the zone has no subzone come first, right under it.
-            for _, sub in ipairs(SortedKeys(subzones)) do
+            -- Beasts found outside any named area: right under the zone when the
+            -- zone has no areas at all, otherwise an area of their own, last, so
+            -- every line under the zone is an area.
+            local subs = SortedKeys(subzones)
+            local onlyOpen = #subs == 1 and subs[1] == ""
+            if subs[1] == "" and not onlyOpen then
+                table.remove(subs, 1)
+                subs[#subs + 1] = ""
+            end
+            for _, sub in ipairs(subs) do
                 local indent = 1
-                if sub ~= "" then
+                if not onlyOpen then
                     indent = 2
-                    if not Header(lines, sub .. Gray("(" .. #subzones[sub] .. ")"), GOLD, "sub:" .. zone .. ":" .. sub, true, 1) then
+                    local label = sub == "" and L.BOOK_NO_SUBZONE or sub
+                    if not Header(lines, label .. Gray("(" .. #subzones[sub] .. ")"), GOLD, "sub:" .. zone .. ":" .. sub, true, 1) then
                         indent = nil
                     end
                 end
@@ -683,49 +721,45 @@ local function ShopRow(i)
     return row
 end
 
--- The discreet "clear" button both panes use: small, dark gray with a thin
--- border, in the bottom right corner, lit on hover, with a longer
+-- Middle of the grey strip under the inset (the window's border covers its
+-- bottom few pixels), as ForeverSurvivalBuffs' "expiry warning on every buff".
+-- The strip is taller than the template's (26) so its buttons have room
+-- above and below them.
+local INSET_BOTTOM = 34
+local STRIP_Y = 18
+
+-- The game's red button, as wide as its text (a fixed width cut the longer
+-- labels), and kept so when its text changes.
+local BUTTON_PAD, BUTTON_MIN = 24, 70
+
+local function StripButton(parent, text, onClick)
+    local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    button:SetHeight(20)
+    local setText = button.SetText
+    function button:SetText(value)
+        setText(self, value)
+        local label = self:GetFontString()
+        local width = label and label:GetStringWidth() or 0
+        self:SetWidth(math.max(BUTTON_MIN, width + BUTTON_PAD))
+    end
+    button:SetText(text)
+    button:SetScript("OnClick", onClick)
+    return button
+end
+
+-- The "clear" action both panes use: in the strip's right end, with a longer
 -- explanation in its tooltip.
 local function ClearButton(parent, text, tip, onClick)
-    local button = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    button:SetHeight(18)
-    button:SetPoint("BOTTOMRIGHT", -20, 15)
-    button:SetBackdrop({
-        bgFile = [[Interface\Buttons\WHITE8x8]],
-        edgeFile = [[Interface\Buttons\WHITE8x8]],
-        edgeSize = 1,
-    })
-    button.label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    button.label:SetPoint("CENTER", 0, 0)
-    local function Paint(hover)
-        button.label:SetText((hover and "|cffff3030×|r " or "|cff909090×|r ") .. text)
-        if hover then
-            button.label:SetTextColor(1, 1, 1)
-            button:SetBackdropColor(0.22, 0.22, 0.22, 0.95)
-            button:SetBackdropBorderColor(0.55, 0.55, 0.55, 1)
-        else
-            button.label:SetTextColor(0.7, 0.7, 0.7)
-            button:SetBackdropColor(0.12, 0.12, 0.12, 0.9)
-            button:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
-        end
-    end
-    Paint(false)
-    button:SetWidth((button.label:GetStringWidth() or 0) + 14)
-    button:SetScript("OnMouseDown", function(self) self.label:SetPoint("CENTER", 1, -1) end)
-    button:SetScript("OnMouseUp", function(self) self.label:SetPoint("CENTER", 0, 0) end)
-    button:SetScript("OnEnter", function(self)
-        Paint(true)
-        if tip then
+    local button = StripButton(parent, text, onClick)
+    button:SetPoint("RIGHT", parent, "BOTTOMRIGHT", -14, STRIP_Y)
+    if tip then
+        button:HookScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText(tip, 1, 1, 1, 1, true)
             GameTooltip:Show()
-        end
-    end)
-    button:SetScript("OnLeave", function()
-        Paint(false)
-        GameTooltip:Hide()
-    end)
-    button:SetScript("OnClick", onClick)
+        end)
+        button:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    end
     return button
 end
 
@@ -893,8 +927,10 @@ local function RefreshShop()
     window.shopContent:SetHeight(math.max(1, #lines * SHOP_ROW))
 end
 
--- Search at -74; profession icons under it; expand/collapse under the icons.
-local SEARCH_Y, FILTER_Y, FILTER_SLOT, ACTION_H = -74, -100, 48, 24
+-- In the grey band under the title bar: search right of the portrait,
+-- profession icons under both; the inset (the dark list) starts below them.
+-- Expand/collapse are in the grey strip at the bottom.
+local SEARCH_X, SEARCH_Y, FILTER_Y, FILTER_SLOT = 66, -32, -60, 48
 local filters = {}
 
 -- Secondary skills always last: First Aid, Fishing, Cooking (locale names).
@@ -1030,27 +1066,25 @@ local function LayoutFilters()
     local shown = tab ~= "beasts"
     local list = shown and OrderedProfessions() or {}
     for _, check in pairs(filters) do check:Hide() end
-    local y = FILTER_Y
+    local y = FILTER_Y + 2
     if #list > 0 then
         for i, entry in ipairs(list) do
             local check = Filter(entry.name, entry.icon)
             check:ClearAllPoints()
-            check:SetPoint("TOPLEFT", 22 + (i - 1) * FILTER_SLOT, y)
+            check:SetPoint("TOPLEFT", 22 + (i - 1) * FILTER_SLOT, FILTER_Y)
             check:SetChecked(not ns.char.bookHiddenProfs[entry.name])
             check:Show()
         end
-        y = y - 28
+        y = FILTER_Y - 28
     end
-    if window.collapse and window.expand then
-        window.collapse:ClearAllPoints()
-        window.collapse:SetPoint("TOPLEFT", 22, y)
-        window.expand:ClearAllPoints()
-        window.expand:SetPoint("LEFT", window.collapse, "RIGHT", 4, 0)
-        window.collapse:Show()
-        window.expand:Show()
-        y = y - ACTION_H - 4
+    -- The dark list starts right under the search and the filters.
+    local inset = window.Inset
+    if inset then
+        inset:ClearAllPoints()
+        inset:SetPoint("TOPLEFT", window, "TOPLEFT", 4, y)
+        inset:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -6, INSET_BOTTOM)
     end
-    window.scroll:SetPoint("TOPLEFT", 20, y)
+    window.scroll:SetPoint("TOPLEFT", 14, y - 6)
 end
 
 function Refresh()
@@ -1083,18 +1117,22 @@ function Refresh()
             rows[i]:Hide()
         end
         content:SetHeight(math.max(1, #lines * ROW_HEIGHT))
-        for _, button in ipairs(window.tabs) do
-            local active = button.mode == tab
-            if button.underline then
-                if active then button.underline:Show() else button.underline:Hide() end
+        for i, button in ipairs(window.tabs) do
+            if button.mode == tab then
+                if not (PanelTemplates_SetTab and pcall(PanelTemplates_SetTab, window, i)) then
+                    button:LockHighlight()
+                end
+            elseif not PanelTemplates_SetTab then
+                button:UnlockHighlight()
             end
-            if button.label then
-                if active then button.label:SetTextColor(1, 0.82, 0) else button.label:SetTextColor(0.7, 0.7, 0.7) end
-            end
+        end
+        -- Tabs turned upwards: their text is placed the other way round too.
+        if window.flipTabText then
+            for _, button in ipairs(window.tabs) do window.flipTabText(button) end
         end
         if window.box then
             window.box:ClearAllPoints()
-            window.box:SetPoint("TOPLEFT", 26, SEARCH_Y)
+            window.box:SetPoint("TOPLEFT", SEARCH_X, SEARCH_Y)
         end
         if tab == "beasts" then
             window.view:SetText(ns.db.beastView == "kind" and L.BOOK_BY_PLACE or L.BOOK_BY_KIND)
@@ -1102,13 +1140,12 @@ function Refresh()
             if window.box then window.box:SetPoint("RIGHT", window.view, "LEFT", -8, 0) end
             local hasLoot = next(ns.db.loot and ns.db.loot.sources or {}) ~= nil
             if hasLoot and not search then window.clearAll:Show() else window.clearAll:Hide() end
-            window.scroll:SetPoint("BOTTOMRIGHT", -36, hasLoot and not search and 38 or 18)
         else
             window.view:Hide()
             if window.box then window.box:SetPoint("RIGHT", window, "RIGHT", -20, 0) end
             window.clearAll:Hide()
-            window.scroll:SetPoint("BOTTOMRIGHT", -36, 18)
         end
+        window.scroll:SetPoint("BOTTOMRIGHT", -32, INSET_BOTTOM + 6)
     end
     RefreshShop()
     if ns.RefreshVendor then ns.Try(ns.RefreshVendor) end
@@ -1127,8 +1164,107 @@ local function QueueRefresh()
     end)
 end
 
+-- The game's own window, as in Zul's addons: title bar, round portrait with the
+-- addon's icon in the top-left corner, and the inset under it.
+local PORTRAIT = [[Interface\AddOns\EasyRecipe\Media\Portrait]]
+
+local function GameWindow(name, title, portrait)
+    local frame = CreateFrame("Frame", name, UIParent, "ButtonFrameTemplate")
+    if frame.SetTitle then
+        frame:SetTitle(title)
+    elseif frame.TitleText then
+        frame.TitleText:SetText(title)
+    end
+    if portrait then
+        if frame.SetPortraitToAsset then pcall(frame.SetPortraitToAsset, frame, portrait) end
+    elseif ButtonFrameTemplate_HidePortrait then
+        pcall(ButtonFrameTemplate_HidePortrait, frame)
+    end
+    -- The button bar stays: the grey strip under the inset holds the window's
+    -- small actions, as in ForeverSurvivalBuffs.
+    -- The inset is a background: our own children draw over it.
+    if frame.Inset then frame.Inset:SetFrameLevel(frame:GetFrameLevel()) end
+    -- The template's close button uses HideUIPanel, protected in combat: each
+    -- window sets its own OnClick.
+    frame.close = frame.CloseButton or _G[name .. "CloseButton"]
+    return frame
+end
+
+-- Left of the tabs: the portrait sits over the window's top-left corner.
+local TABS_LEFT = 62
+-- The tabs' lower edge on the window's top edge.
+local TABS_RAISE = 0
+
+-- TOPLEFT <-> BOTTOMLEFT, TOP <-> BOTTOM, and so on.
+local function MirrorPoint(point)
+    if type(point) ~= "string" then return point end
+    if point:find("^TOP") then return "BOTTOM" .. point:sub(4) end
+    if point:find("^BOTTOM") then return "TOP" .. point:sub(7) end
+    return point
+end
+
+-- Moves a region to the mirror of where it is, top for bottom.
+local function MirrorAnchors(region, owner)
+    local points = {}
+    for i = 1, region:GetNumPoints() do points[i] = { region:GetPoint(i) } end
+    if #points == 0 then return end
+    region:ClearAllPoints()
+    for _, p in ipairs(points) do
+        region:SetPoint(MirrorPoint(p[1]), p[2] or owner, MirrorPoint(p[3]), p[4] or 0, -(p[5] or 0))
+    end
+end
+
+-- Turns a bottom tab upside down: each texture's picture and its place in the
+-- tab swap top for bottom, so the tab keeps its height and opens upwards.
+local function FlipTab(button)
+    for _, region in ipairs({ button:GetRegions() }) do
+        if region.GetObjectType and region:GetObjectType() == "Texture" then
+            local ulx, uly, llx, lly, urx, ury, lrx, lry = region:GetTexCoord()
+            if ulx then region:SetTexCoord(llx, lly, ulx, uly, lrx, lry, urx, ury) end
+            MirrorAnchors(region, button)
+        end
+    end
+    button.flipped = true
+end
+
+-- The game puts a tab's text lower or higher as it is chosen or not, for a
+-- bottom tab: a turned tab needs it the other way round.
+local function FlipTabText(button)
+    local text = button.flipped and (button.Text or button:GetFontString())
+    if not (text and text:GetNumPoints() > 0) then return end
+    local point, relativeTo, relativePoint, x, y = text:GetPoint(1)
+    -- Already turned since the game last placed it.
+    if button.textY ~= nil and y == button.textY then return end
+    button.textY = -(y or 0)
+    text:ClearAllPoints()
+    text:SetPoint(MirrorPoint(point), relativeTo or button, MirrorPoint(relativePoint), x or 0, button.textY)
+end
+
+-- A tab that opens upwards: the game's top tab where the client has one,
+-- otherwise its bottom tab turned over, otherwise a plain button.
+local function TopTab(frame, name, id)
+    -- A missing template only warns and makes a bare button: it has no text.
+    local function Make(template)
+        local ok, button = pcall(CreateFrame, "Button", name, frame, template)
+        if ok and button and (button.Text or button:GetFontString()) then return button end
+        if ok and button then button:Hide() end
+    end
+    local button = Make("PanelTopTabButtonTemplate")
+    if not button then
+        button = Make("PanelTabButtonTemplate")
+        if button then
+            FlipTab(button)
+        else
+            button = CreateFrame("Button", name, frame, "UIPanelButtonTemplate")
+            button:SetSize(100, 22)
+        end
+    end
+    button:SetID(id)
+    return button
+end
+
 local function Build()
-    local frame = CreateFrame("Frame", "EasyRecipeBook", UIParent, "BackdropTemplate")
+    local frame = GameWindow("EasyRecipeBook", L.BOOK_TITLE, PORTRAIT)
     frame:Hide()
     frame:SetSize(WIDTH, HEIGHT)
     frame:SetPoint("CENTER")
@@ -1138,59 +1274,45 @@ local function Build()
     frame:SetMovable(true)
     frame:RegisterForDrag("LeftButton")
     -- Drag scripts are wired after the shopping window exists, so both panes move together.
-    frame:SetBackdrop({
-        bgFile = [[Interface\DialogFrame\UI-DialogBox-Background-Dark]],
-        edgeFile = [[Interface\DialogFrame\UI-DialogBox-Border]],
-        tile = true,
-        tileSize = 32,
-        edgeSize = 32,
-        insets = { left = 11, right = 12, top = 12, bottom = 11 },
-    })
     -- Escape closes it, like the game's own windows.
     if UISpecialFrames then table.insert(UISpecialFrames, "EasyRecipeBook") end
 
-    local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOP", 0, -20)
-    title:SetText(L.BOOK_TITLE)
-    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -6, -6)
-    frame.close = close
+    if frame.close then frame.close:SetScript("OnClick", function() frame:Hide() end) end
 
-    -- Tab strip (not red panel buttons): label + gold underline when active.
+    -- The game's tabs, as at the bottom of ForeverSurvivalBuffs, but on top of
+    -- the window, opening upwards, right of the portrait.
     frame.tabs = {}
-    local tabWidth = (WIDTH - 36) / #TABS
+    frame.Tabs = frame.tabs
     for i, info in ipairs(TABS) do
-        local button = CreateFrame("Button", nil, frame)
-        button:SetSize(tabWidth - 2, 26)
-        button:SetPoint("TOPLEFT", 18 + (i - 1) * tabWidth, -40)
-        button.label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        button.label:SetPoint("CENTER", 0, 1)
-        button.label:SetText(L[info[2]])
+        local button = TopTab(frame, "EasyRecipeBookTab" .. i, i)
+        button:SetText(L[info[2]])
+        if PanelTemplates_TabResize then pcall(PanelTemplates_TabResize, button, 0) end
+        if i == 1 then
+            -- Above the window's top border, which would cover the tabs' text.
+            button:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", TABS_LEFT, TABS_RAISE)
+        else
+            button:SetPoint("BOTTOMLEFT", frame.tabs[i - 1], "BOTTOMRIGHT", 3, 0)
+        end
         button.text = L[info[2]]
         button.mode = info[1]
-        button.underline = button:CreateTexture(nil, "OVERLAY")
-        if button.underline then
-            button.underline:SetHeight(2)
-            button.underline:SetPoint("BOTTOMLEFT", 4, 1)
-            button.underline:SetPoint("BOTTOMRIGHT", -4, 1)
-            pcall(function() button.underline:SetColorTexture(1, 0.82, 0, 1) end)
-            button.underline:Hide()
-        end
         button:SetScript("OnClick", function(self)
             tab = self.mode
             Refresh()
         end)
-        button:SetScript("OnEnter", function(self)
-            if self.mode ~= tab then self.label:SetTextColor(1, 1, 1) end
-        end)
-        button:SetScript("OnLeave", function(self)
-            if self.mode ~= tab then self.label:SetTextColor(0.7, 0.7, 0.7) end
-        end)
         frame.tabs[i] = button
     end
+    if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, frame, #TABS) end
+    frame.flipTabText = FlipTabText
+    -- The window's top border (its NineSlice, a frame of its own) is thick and
+    -- would cover the tabs' lower part and their text: the tabs draw over it.
+    local border = frame.NineSlice or frame.Border
+    local level = (border and border:GetFrameLevel() or frame:GetFrameLevel()) + 2
+    for _, button in ipairs(frame.tabs) do button:SetFrameLevel(level) end
+    -- The tabs stay on screen with the window.
+    frame:SetClampRectInsets(0, 0, 32, 0)
 
     -- Shopping assistant as its own window, docked to the book's right side.
-    local shop = CreateFrame("Frame", "EasyRecipeShop", UIParent, "BackdropTemplate")
+    local shop = GameWindow("EasyRecipeShop", L.BOOK_SHOP)
     shop:Hide()
     shop:SetSize(SHOP_WIDTH, HEIGHT)
     shop:SetFrameStrata("HIGH")
@@ -1198,14 +1320,11 @@ local function Build()
     shop:EnableMouse(true)
     shop:SetMovable(true)
     shop:RegisterForDrag("LeftButton")
-    shop:SetBackdrop({
-        bgFile = [[Interface\DialogFrame\UI-DialogBox-Background-Dark]],
-        edgeFile = [[Interface\DialogFrame\UI-DialogBox-Border]],
-        tile = true,
-        tileSize = 32,
-        edgeSize = 32,
-        insets = { left = 11, right = 12, top = 12, bottom = 11 },
-    })
+    if shop.Inset then
+        shop.Inset:ClearAllPoints()
+        shop.Inset:SetPoint("TOPLEFT", shop, "TOPLEFT", 4, -60)
+        shop.Inset:SetPoint("BOTTOMRIGHT", shop, "BOTTOMRIGHT", -6, INSET_BOTTOM)
+    end
     if UISpecialFrames then table.insert(UISpecialFrames, "EasyRecipeShop") end
 
     -- Drag either pane: with both open the book leads (list is anchored to it);
@@ -1234,9 +1353,6 @@ local function Build()
     frame:SetScript("OnDragStop", DragStop)
     shop:SetScript("OnDragStart", DragStart)
     shop:SetScript("OnDragStop", DragStop)
-    local shopTitle = shop:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    shopTitle:SetPoint("TOP", 0, -18)
-    shopTitle:SetText(L.BOOK_SHOP)
     local function CloseSession()
         -- Remember foldBook/foldShop for the next open; only the session ends.
         sessionOpen = false
@@ -1249,18 +1365,17 @@ local function Build()
         if frame.shopFold then frame.shopFold:Hide() end
     end
 
-    local shopClose = CreateFrame("Button", nil, shop, "UIPanelCloseButton")
-    shopClose:SetPoint("TOPRIGHT", -6, -6)
-    shopClose:SetScript("OnClick", CloseSession)
-    shop.close = shopClose
-    shopClose:Hide()
+    if shop.close then
+        shop.close:SetScript("OnClick", CloseSession)
+        shop.close:Hide()
+    end
     ClearButton(shop, L.BOOK_SHOP_CLEAR, nil, function()
         if next(cart) == nil then return end
         Confirm("EASYRECIPE_SHOP_CLEAR", L.BOOK_SHOP_CLEAR_CONFIRM, ns.ShopClear)
     end)
     local shopScroll = CreateFrame("ScrollFrame", nil, shop, "UIPanelScrollFrameTemplate")
-    shopScroll:SetPoint("TOPLEFT", 16, -48)
-    shopScroll:SetPoint("BOTTOMRIGHT", -32, 38)
+    shopScroll:SetPoint("TOPLEFT", 14, -66)
+    shopScroll:SetPoint("BOTTOMRIGHT", -32, INSET_BOTTOM + 6)
     local shopContent = CreateFrame("Frame", nil, shopScroll)
     shopContent:SetSize(SHOP_WIDTH - 56, 1)
     shopScroll:SetScrollChild(shopContent)
@@ -1300,29 +1415,26 @@ local function Build()
         end
     end)
 
-    local collapse = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    collapse:SetSize(100, 22)
-    collapse:SetText(L.BOOK_COLLAPSE_ALL)
-    collapse:SetScript("OnClick", function()
-        ns.SetBookExpanded(false)
-        Refresh()
-    end)
-    frame.collapse = collapse
-
-    local expand = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    expand:SetSize(100, 22)
-    expand:SetText(L.BOOK_EXPAND_ALL)
-    expand:SetScript("OnClick", function()
+    -- Collapse / expand: small text actions in the grey strip, bottom right.
+    local expand = StripButton(frame, L.BOOK_EXPAND_ALL, function()
         ns.SetBookExpanded(true)
         Refresh()
     end)
+    expand:SetPoint("RIGHT", frame, "BOTTOMRIGHT", -14, STRIP_Y)
     frame.expand = expand
+
+    local collapse = StripButton(frame, L.BOOK_COLLAPSE_ALL, function()
+        ns.SetBookExpanded(false)
+        Refresh()
+    end)
+    collapse:SetPoint("RIGHT", expand, "LEFT", -10, 0)
+    frame.collapse = collapse
 
     -- A plain input box: SearchBoxTemplate is Blizzard UI on some clients and
     -- can throw "only available to the Blizzard UI".
     local box = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
     box:SetHeight(20)
-    box:SetPoint("TOPLEFT", 26, SEARCH_Y)
+    box:SetPoint("TOPLEFT", SEARCH_X, SEARCH_Y)
     box:SetPoint("RIGHT", frame, "RIGHT", -20, 0)
     box:SetAutoFocus(false)
     box:SetTextInsets(8, 8, 0, 0)
@@ -1354,6 +1466,9 @@ local function Build()
     local clearAll = ClearButton(frame, L.BOOK_FORGET_ALL_SHORT, L.BOOK_FORGET_ALL,
         function() ns.BookAction("forgetAll") end)
     clearAll:Hide()
+    -- The book's right end holds collapse / expand: its clear goes to the left.
+    clearAll:ClearAllPoints()
+    clearAll:SetPoint("LEFT", frame, "BOTTOMLEFT", 12, STRIP_Y)
     frame.clearAll = clearAll
 
     local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")

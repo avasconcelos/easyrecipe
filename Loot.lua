@@ -21,11 +21,12 @@ local function Text(fn, ...)
 end
 
 -- Account-wide: a kind of creature drops the same things for every character.
--- sources: key -> { kind = "npc" | "fish" | "item", name, looted, zones, places, ctype, family,
+-- sources: key -> { kind = "npc" | "fish" | "item" | "node", name, looted, zones, places, ctype, family,
 --   items = { [itemID] = times dropped } }
---   keyed "npc:<npcID>", "fish:<zone>" or "item:<itemID>" for what opens, such
---   as clams; `looted` counts corpses, catches or openings, `zones` holds
---   the zones a creature was looted in, and `places` zone -> subzone ->
+--   keyed "npc:<npcID>", "fish:<zone>", "item:<itemID>" for what opens, such
+--   as clams, or "node:<objectID>" for what is gathered (herbs, veins,
+--   chests); `looted` counts corpses, catches, openings or gatherings, `zones`
+--   holds the zones a creature was looted in, and `places` zone -> subzone ->
 --   { x, y }, the map position of the last loot there ("" for no subzone).
 -- items: itemID -> { name, icon, quality, reagent } as the loot window showed it.
 local loot
@@ -44,6 +45,23 @@ local function NpcID(guid)
     if guid == nil or IsSecret(guid) or type(guid) ~= "string" then return end
     local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
     if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
+end
+
+-- An herb, ore vein, chest or other object in the world:
+-- GameObject-0-server-instance-zone-objectID-spawn.
+local function ObjectID(guid)
+    if guid == nil or IsSecret(guid) or type(guid) ~= "string" then return end
+    local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    if kind == "GameObject" then return tonumber(id) end
+end
+
+-- The name of what was last gathered or opened: the cast on an herb or a vein
+-- names its target ("Peacebloom", "Copper Vein").
+local castTarget, castTargetAt
+local CAST_WINDOW = 10
+
+local function RecentCastTarget()
+    if castTarget and GetTime() - castTargetAt <= CAST_WINDOW then return castTarget end
 end
 
 -- The item opened when the loot comes from one, such as a clam.
@@ -116,10 +134,28 @@ local function InDungeon()
     end
 end
 
+-- The dungeon's own name, from the game: the zone text can still be the one
+-- outside (Silverpine Forest on entering Shadowfang Keep) at that moment.
+local function InstanceName()
+    if not GetInstanceInfo then return end
+    local ok, name, instanceType = pcall(GetInstanceInfo)
+    if ok and (instanceType == "party" or instanceType == "raid") and type(name) == "string"
+        and name ~= "" and not IsSecret(name) then
+        return name
+    end
+end
+
+-- Tags the dungeon the player is in; outside, the zone they stand in is
+-- untagged, which also fixes an outdoor zone tagged by mistake before.
 local function MarkInstance(zone)
-    if not (zone and loot and InDungeon()) then return end
+    if not loot then return end
     loot.instances = loot.instances or {}
-    loot.instances[zone] = true
+    if InDungeon() then
+        local name = InstanceName()
+        if name then loot.instances[name] = true end
+    elseif zone then
+        loot.instances[zone] = nil
+    end
 end
 
 -- Where a source is, from where the player stands. Unless `always`, a place
@@ -193,7 +229,7 @@ function ns.InitLoot()
     for key, source in pairs(loot.sources) do
         if type(key) ~= "string" or type(source) ~= "table" or type(source.items) ~= "table"
             or type(source.looted) ~= "number"
-            or (source.kind ~= "npc" and source.kind ~= "fish" and source.kind ~= "item") then
+            or (source.kind ~= "npc" and source.kind ~= "fish" and source.kind ~= "item" and source.kind ~= "node") then
             loot.sources[key] = nil
         else
             if type(source.name) ~= "string" then source.name = nil end
@@ -368,7 +404,13 @@ local function LearnSelected(unit)
 end
 
 local nameWatcher = CreateFrame("Frame")
-nameWatcher:SetScript("OnEvent", function(_, event)
+nameWatcher:SetScript("OnEvent", function(_, event, unit, target)
+    if event == "UNIT_SPELLCAST_SENT" then
+        if unit == "player" and type(target) == "string" and target ~= "" and not IsSecret(target) then
+            castTarget, castTargetAt = target, GetTime()
+        end
+        return
+    end
     if not loot then return end
     if event == "PLAYER_TARGET_CHANGED" then
         LearnSelected("target")
@@ -387,6 +429,7 @@ StartWatchers = function()
     -- Target only: COMBAT_LOG_EVENT_UNFILTERED is forbidden for addons on this client
     -- and still opens the Blizzard popup even when called through pcall.
     nameWatcher:RegisterEvent("PLAYER_TARGET_CHANGED")
+    pcall(nameWatcher.RegisterEvent, nameWatcher, "UNIT_SPELLCAST_SENT")
 end
 
 local function RecordFishing(count)
@@ -429,11 +472,31 @@ local function RecordSources(count)
             local guid = origins[i]
             local npcID = NpcID(guid)
             local containerID = not npcID and OpenedItemID(guid)
+            local objectID = not npcID and not containerID and ObjectID(guid)
             -- A herb, ore or chest names itself: such loot is never an opened item.
             if npcID or containerID or (type(guid) == "string" and not IsSecret(guid) and not guid:find("^Item%-")) then
                 known = true
             end
-            if containerID then
+            if objectID then
+                -- Gathered: an herb, a vein or a chest, kept with where it was found.
+                local key = "node:" .. objectID
+                local source = Source(key, "node", RecentCastTarget())
+                if not source.name and slot == 1 then
+                    local _, name = GetLootSlotInfo(slot)
+                    if type(name) == "string" and name ~= "" and not IsSecret(name) then source.name = name end
+                end
+                if not seenCorpses[guid] then
+                    seenCorpses[guid] = true
+                    RememberPlace(source, true)
+                    source.looted = source.looted + 1
+                end
+                local drop = itemID and guid .. ":" .. itemID
+                if drop and not seenDrops[drop] then
+                    seenDrops[drop] = true
+                    RememberItem(itemID, slot)
+                    CountDrop(key, source, itemID)
+                end
+            elseif containerID then
                 RecordOpened(containerID, itemID, slot)
             elseif npcID then
                 local key = "npc:" .. npcID
@@ -599,6 +662,9 @@ end
 -- language does not leave Portuguese names on an English client.
 function ns.SourceName(key, source, depth)
     if source.kind == "fish" then return L.FISHING:format(source.name) end
+    if source.kind == "node" then
+        return source.name or L.UNKNOWN_NODE:format(tonumber(key:match("%d+$")) or 0)
+    end
     if source.kind == "item" then
         local itemID = tonumber(key:match("%d+$"))
         local name = ns.ItemDisplay(itemID)
@@ -697,6 +763,18 @@ local function OnUnitTooltip(tooltip, data)
     end
 end
 
+-- The zones a source was found in, by name, at most two and "+N" for the rest.
+local ZONES_SHOWN = 2
+function ns.SourceZones(source)
+    local zones = {}
+    for zone in pairs(source.places or {}) do zones[#zones + 1] = ns.PlaceLabel(zone) end
+    if #zones == 0 then return end
+    table.sort(zones)
+    local text = table.concat(zones, ", ", 1, math.min(#zones, ZONES_SHOWN))
+    if #zones > ZONES_SHOWN then text = text .. " +" .. (#zones - ZONES_SHOWN) end
+    return text
+end
+
 -- The creatures, fishing spots and opened items an item came from, under the
 -- item's recipes.
 function ns.AddDropLines(tooltip, itemID)
@@ -709,7 +787,14 @@ function ns.AddDropLines(tooltip, itemID)
     tooltip:AddLine(" ")
     tooltip:AddLine(L.DROPS_ITEM, 0.2, 1, 0.6)
     for i = 1, math.min(#list, limit) do
-        tooltip:AddLine(ns.SourceName(list[i], loot.sources[list[i]]), 1, 1, 1)
+        local source = loot.sources[list[i]]
+        local text = ns.SourceName(list[i], source)
+        -- What is gathered says where: that is what it is there for.
+        if source.kind == "node" then
+            local where = ns.SourceZones(source)
+            if where then text = text .. " |cff999999(" .. where .. ")|r" end
+        end
+        tooltip:AddLine(text, 1, 1, 1)
     end
     if #list > limit then
         tooltip:AddLine(L.MORE:format(#list - limit), 0.6, 0.6, 0.6)

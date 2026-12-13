@@ -5,7 +5,7 @@
 ## Version: @project-version@
 ## Category: Professions
 ## Category-ptBR: Profissões
-## IconTexture: Interface\Icons\INV_Scroll_03
+## IconTexture: Interface\AddOns\EasyRecipe\Media\Icon
 ## SavedVariables: EasyRecipeDB
 ## SavedVariablesPerCharacter: EasyRecipeCharDB
 

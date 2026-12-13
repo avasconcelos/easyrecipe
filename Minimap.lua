@@ -2,7 +2,8 @@ local _, ns = ...
 local L = ns.L
 
 local NAME = "EasyRecipe"
-local ICON = [[Interface\Icons\INV_Scroll_03]]
+-- The minimap ring hides the icon's edges: the art without its gold frame.
+local ICON = [[Interface\AddOns\EasyRecipe\Media\Minimap]]
 
 local function Library(name)
     return LibStub and LibStub(name, true)
