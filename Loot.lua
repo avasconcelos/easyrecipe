@@ -31,6 +31,9 @@ end
 -- items: itemID -> { name, icon, quality, reagent } as the loot window showed it.
 local loot
 
+-- Raised when the creature types saved are no longer to be trusted.
+local KINDS_VERSION = 2
+
 -- itemID -> keys of the sources that dropped it, most drops first.
 local dropIndex = {}
 
@@ -248,6 +251,15 @@ function ns.InitLoot()
     for itemID, info in pairs(loot.items) do
         if type(itemID) ~= "number" or type(info) ~= "table" then loot.items[itemID] = nil end
     end
+    -- Types and families read before version 2 could be those of whatever was
+    -- targeted (often the player's pet): forgotten once, and learned again on
+    -- the next hover or loot of each creature.
+    if loot.kindsVersion ~= KINDS_VERSION then
+        for _, source in pairs(loot.sources) do
+            source.ctype, source.family = nil, nil
+        end
+        loot.kindsVersion = KINDS_VERSION
+    end
     ns.RebuildLootIndex()
     StartWatchers()
 end
@@ -369,20 +381,31 @@ local function UnitOf(guid)
     end
 end
 
--- The creature's type, such as Beast or Humanoid, and for beasts their
--- family, such as Bear. Target is tried first: some clients only answer for
--- the selected unit, not for mouseover.
-local function RememberKind(source, preferred)
-    local tried = {}
-    local function Try(unit)
-        if not unit or tried[unit] then return end
-        tried[unit] = true
-        source.ctype = Text(UnitCreatureType, unit) or source.ctype
-        source.family = Text(UnitCreatureFamily, unit) or source.family
+-- The creature's type, such as Beast or Humanoid, and its family where it has
+-- one, such as Bear or Imp. Read only from a unit that is this creature: the
+-- one given (the corpse looted, the unit a tooltip shows), and the target or
+-- mouseover only when they are it. Reading the target whatever it was gave
+-- creatures the type of the player's pet. Target before mouseover: some
+-- clients only answer for the selected unit.
+local function IsCreature(unit, npcID)
+    local guid = UnitGUID and UnitGUID(unit)
+    return npcID ~= nil and NpcID(guid) == npcID
+end
+
+local function RememberKind(source, preferred, npcID)
+    local units = { preferred }
+    for _, unit in ipairs({ "target", "mouseover" }) do
+        if unit ~= preferred and IsCreature(unit, npcID) then units[#units + 1] = unit end
     end
-    Try("target")
-    Try(preferred)
-    Try("mouseover")
+    for _, unit in ipairs(units) do
+        local ctype = Text(UnitCreatureType, unit)
+        if ctype then
+            source.ctype = ctype
+            -- No family is an answer too: a humanoid has none.
+            source.family = Text(UnitCreatureFamily, unit)
+            return
+        end
+    end
 end
 
 -- A kill or a click names the creature for later loot, and fills a record that
@@ -400,7 +423,7 @@ local function LearnSelected(unit)
     if not npcID then return end
     RememberNpcName(npcID, Text(UnitName, unit))
     local source = loot and loot.sources["npc:" .. npcID]
-    if source then RememberKind(source, unit) end
+    if source then RememberKind(source, unit, npcID) end
 end
 
 local nameWatcher = CreateFrame("Frame")
@@ -502,7 +525,7 @@ local function RecordSources(count)
                 local key = "npc:" .. npcID
                 local unit = UnitOf(guid)
                 local source = Source(key, "npc", (unit and Text(UnitName, unit)) or pendingNames[npcID])
-                if unit then RememberKind(source, unit) end
+                if unit then RememberKind(source, unit, npcID) end
                 if not source.name and pendingNames[npcID] then source.name = pendingNames[npcID] end
                 if not seenCorpses[guid] then
                     seenCorpses[guid] = true
@@ -743,7 +766,7 @@ local function OnUnitTooltip(tooltip, data)
     local unit = UnitOf(data.guid)
     -- Where the game hides unit GUIDs, the unit the tooltip shows is taken as it is.
     if not unit and tooltip.GetUnit then unit = Text(function() return select(2, tooltip:GetUnit()) end) end
-    if unit then RememberKind(source, unit) end
+    if unit then RememberKind(source, unit, npcID) end
     -- Selecting a creature names and types it even when the tooltip is another.
     LearnSelected("target")
     if not db.lootOnUnit or source.looted == 0 then return end

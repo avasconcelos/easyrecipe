@@ -355,13 +355,10 @@ local function PlaceLines(lines, source, indent)
     end
 end
 
--- The creature type of beasts, as the client names it. Only beasts have a
--- real family (Bear, Spider): some clients answer one for other types too
--- ("Humanoid: Incubus"), which is ignored.
-local BEAST_TYPES = { Beast = true, Fera = true }
-
-local function BeastFamily(source)
-    if source.family and source.ctype and BEAST_TYPES[source.ctype] then return source.family end
+-- A creature's family where it has one: beasts (Bear, Spider) and some
+-- demons (Imp, Felhunter).
+local function Family(source)
+    return source.family
 end
 
 -- A beast and what it drops: under a place, with where on the map it was
@@ -384,8 +381,8 @@ local function BeastLine(lines, key, indent, at, withPlaces)
         return
     end
     local text = ns.SourceName(key, source)
-    -- A beast's family, in gray after its name: Grizzled Bear (Bear).
-    local family = BeastFamily(source)
+    -- Its family, in gray after its name: Grizzled Bear (Bear).
+    local family = Family(source)
     if family then text = text .. Gray("(" .. family .. ")") end
     text = text .. Position(at)
     text = text .. Gray("(" .. L.BOOK_LOOTED:format(source.looted) .. ")")
