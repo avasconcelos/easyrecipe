@@ -18,6 +18,13 @@ local GetItemCount = C_Item and C_Item.GetItemCount or GetItemCount
 
 local PLUS, MINUS = [[Interface\Buttons\UI-PlusButton-Up]], [[Interface\Buttons\UI-MinusButton-Up]]
 
+-- A part a template gives a frame (Inset, CloseButton, Text...), or nil when
+-- this client's template has none.
+local function Part(frame, key)
+    local part = frame and frame[key]
+    if type(part) == "table" or type(part) == "userdata" then return part end
+end
+
 local window, content
 local rows = {}
 local tab = "craftable"
@@ -171,8 +178,10 @@ local function Header(lines, text, color, key, openByDefault, indent, itemID, tr
 end
 
 function ns.ToggleBookEntry(key)
-    local open = IsOpen(key, headerDefault[key] ~= nil and headerDefault[key] or true)
-    toggled[key] = not open
+    -- `default and x or true` would turn a closed default (false) into open.
+    local default = headerDefault[key]
+    if default == nil then default = true end
+    toggled[key] = not IsOpen(key, default)
 end
 
 function ns.SetBookExpanded(open)
@@ -806,8 +815,8 @@ end
 
 -- Only one close button: on the list when it is visible, otherwise on the book.
 local function PlaceCloseX()
-    local bookClose = window and window.close
-    local shopClose = window and window.shop and window.shop.close
+    local bookClose = Part(window, "close")
+    local shopClose = window and Part(window.shop, "close")
     if not (bookClose and shopClose) then return end
     if sessionOpen and ShoppingTab() and not foldShop then
         bookClose:Hide()
@@ -1075,7 +1084,7 @@ local function LayoutFilters()
         y = FILTER_Y - 28
     end
     -- The dark list starts right under the search and the filters.
-    local inset = window.Inset
+    local inset = Part(window, "Inset")
     if inset then
         inset:ClearAllPoints()
         inset:SetPoint("TOPLEFT", window, "TOPLEFT", 4, y)
@@ -1180,10 +1189,10 @@ local function GameWindow(name, title, portrait)
     -- The button bar stays: the grey strip under the inset holds the window's
     -- small actions, as in ForeverSurvivalBuffs.
     -- The inset is a background: our own children draw over it.
-    if frame.Inset then frame.Inset:SetFrameLevel(frame:GetFrameLevel()) end
+    local inset = Part(frame, "Inset")
     -- The template's close button uses HideUIPanel, protected in combat: each
     -- window sets its own OnClick.
-    frame.close = frame.CloseButton or _G[name .. "CloseButton"]
+    frame.close = Part(frame, "CloseButton") or Part(_G, name .. "CloseButton")
     return frame
 end
 
@@ -1227,7 +1236,7 @@ end
 -- The game puts a tab's text lower or higher as it is chosen or not, for a
 -- bottom tab: a turned tab needs it the other way round.
 local function FlipTabText(button)
-    local text = button.flipped and (button.Text or button:GetFontString())
+    local text = button.flipped and (Part(button, "Text") or button:GetFontString())
     if not (text and text:GetNumPoints() > 0) then return end
     local point, relativeTo, relativePoint, x, y = text:GetPoint(1)
     -- Already turned since the game last placed it.
@@ -1243,7 +1252,7 @@ local function TopTab(frame, name, id)
     -- A missing template only warns and makes a bare button: it has no text.
     local function Make(template)
         local ok, button = pcall(CreateFrame, "Button", name, frame, template)
-        if ok and button and (button.Text or button:GetFontString()) then return button end
+        if ok and button and (Part(button, "Text") or button:GetFontString()) then return button end
         if ok and button then button:Hide() end
     end
     local button = Make("PanelTopTabButtonTemplate")
@@ -1274,7 +1283,8 @@ local function Build()
     -- Escape closes it, like the game's own windows.
     if UISpecialFrames then table.insert(UISpecialFrames, "EasyRecipeBook") end
 
-    if frame.close then frame.close:SetScript("OnClick", function() frame:Hide() end) end
+    local close = Part(frame, "close")
+    if close then close:SetScript("OnClick", function() frame:Hide() end) end
 
     -- The game's tabs, as at the bottom of ForeverSurvivalBuffs, but on top of
     -- the window, opening upwards, right of the portrait.
@@ -1302,7 +1312,7 @@ local function Build()
     frame.flipTabText = FlipTabText
     -- The window's top border (its NineSlice, a frame of its own) is thick and
     -- would cover the tabs' lower part and their text: the tabs draw over it.
-    local border = frame.NineSlice or frame.Border
+    local border = Part(frame, "NineSlice") or Part(frame, "Border")
     local level = (border and border:GetFrameLevel() or frame:GetFrameLevel()) + 2
     for _, button in ipairs(frame.tabs) do button:SetFrameLevel(level) end
     -- The tabs stay on screen with the window.
@@ -1317,10 +1327,11 @@ local function Build()
     shop:EnableMouse(true)
     shop:SetMovable(true)
     shop:RegisterForDrag("LeftButton")
-    if shop.Inset then
-        shop.Inset:ClearAllPoints()
-        shop.Inset:SetPoint("TOPLEFT", shop, "TOPLEFT", 4, -60)
-        shop.Inset:SetPoint("BOTTOMRIGHT", shop, "BOTTOMRIGHT", -6, INSET_BOTTOM)
+    local shopInset = Part(shop, "Inset")
+    if shopInset then
+        shopInset:ClearAllPoints()
+        shopInset:SetPoint("TOPLEFT", shop, "TOPLEFT", 4, -60)
+        shopInset:SetPoint("BOTTOMRIGHT", shop, "BOTTOMRIGHT", -6, INSET_BOTTOM)
     end
     if UISpecialFrames then table.insert(UISpecialFrames, "EasyRecipeShop") end
 
@@ -1362,9 +1373,10 @@ local function Build()
         if frame.shopFold then frame.shopFold:Hide() end
     end
 
-    if shop.close then
-        shop.close:SetScript("OnClick", CloseSession)
-        shop.close:Hide()
+    local shopClose = Part(shop, "close")
+    if shopClose then
+        shopClose:SetScript("OnClick", CloseSession)
+        shopClose:Hide()
     end
     ClearButton(shop, L.BOOK_SHOP_CLEAR, nil, function()
         if next(cart) == nil then return end

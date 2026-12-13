@@ -3,6 +3,7 @@
 ## Notes: Learns along with your character: your recipes for each reagent, and what each creature drops.
 ## Notes-ptBR: Aprende junto com o seu personagem: suas receitas para cada reagente e o que cada criatura deixa cair.
 ## Version: @project-version@
+## X-Curse-Project-ID: 1817661
 ## Category: Professions
 ## Category-ptBR: Profissões
 ## IconTexture: Interface\AddOns\EasyRecipe\Media\Icon

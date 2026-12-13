@@ -69,6 +69,9 @@ local function ResetGame()
     game.items = { [2862] = 1, [2852] = 0, [3469] = 5, [2845] = 9, [3488] = 13,
         [WOLF_MEAT] = 0, [LIGHT_LEATHER] = 0, [RABBIT_FOOT] = 0, [MUD_SNAPPER] = 5 }
     game.reagents = { [WOLF_MEAT] = true, [LIGHT_LEATHER] = true, [MUD_SNAPPER] = true }
+    -- itemID -> its name, for the items the client has seen in a loot window
+    -- (crafted items are named by their recipe).
+    game.itemNames = {}
     -- The open loot window: slots of { item, name, icon, quality, money, sources = { guid, amount, ... } }.
     game.loot = { slots = {}, fishing = false }
     game.zone = "Elwynn Forest"
@@ -101,6 +104,11 @@ local function ResetGame()
             slots = { { type = 1, required = true, qty = 1, items = { COPPER_BAR } } } },
         [9998] = { name = "No Reagents", icon = 1, learned = true, diff = 0, slots = {} },
     }
+    -- The client knows the items those recipes make, even after the profession
+    -- window shows other recipes.
+    for _, recipe in pairs(game.recipes) do
+        if recipe.out then game.itemNames[recipe.out] = recipe.name end
+    end
 end
 
 local function InstallGame()
@@ -201,7 +209,10 @@ local function InstallGame()
         GetItemInfo = function(itemID)
             local level = game.items[itemID]
             if level then
-                return "Item " .. itemID, "link", 1, level + 5, level, "Type", "Subtype", 20, "", 134400,
+                -- The client names an item it has data for: by what it was
+                -- looted as, or by the recipe that makes it.
+                local name = game.itemNames[itemID]
+                return name or ("Item " .. itemID), "link", 1, level + 5, level, "Type", "Subtype", 20, "", 134400,
                     0, 0, 0, 0, 0, nil, game.reagents[itemID] or false
             end
         end,
@@ -336,6 +347,9 @@ local function InstallGame()
         function tooltip:AddLine(text, r, g, b) self.lines[#self.lines + 1] = { text, nil, r, g, b } end
         function tooltip:AddDoubleLine(left, right, r, g, b) self.lines[#self.lines + 1] = { left, right, r, g, b } end
         function tooltip:GetUnit() return self.unitName, self.unitName and "mouseover" end
+        -- Between hovers the tooltip is hidden.
+        function tooltip:IsShown() return false end
+        function tooltip:SetUnit() end
         return tooltip
     end
     GameTooltip, ItemRefTooltip, ShoppingTooltip1 = NewTooltip(), NewTooltip(), NewTooltip()
@@ -423,6 +437,9 @@ end
 -- Opens a loot window with these slots, as the game fires its events, and closes it.
 local function Loot(slots, fishing)
     game.loot = { slots = slots, fishing = fishing or false }
+    for _, slot in ipairs(slots) do
+        if slot.item and slot.name then game.itemNames[slot.item] = slot.name end
+    end
     Fire("LOOT_READY", false)
     Fire("LOOT_OPENED", false, false)
     Fire("LOOT_READY", false)
@@ -849,7 +866,9 @@ lines = Hover(WOLF_MEAT)
 equal(lines[2][1], "Drops from", "an item says where it drops")
 equal(lines[3][1], "Young Wolf", "the creature's name, learned from the corpse under the mouse")
 equal(lines[3][2], nil, "no percentage on the item")
-equal(#Hover(LINEN), 0, "nothing is recorded from herbs")
+lines = Hover(LINEN)
+check(HasLine(lines, "Drops from") and HasLine(lines, "Peacebloom"), "a herb is recorded as gathered, by its name")
+check(HasLine(lines, "Peacebloom |cff999999(Elwynn Forest)|r"), "with the zone it was gathered in")
 lines = Hover(COPPER_BAR)
 check(HasLine(lines, "Recipes using this item") and not HasLine(lines, "Drops from"), "recipes alone where nothing dropped it")
 
@@ -966,16 +985,24 @@ local westfall = BookLine("beasts", "Westfall")
 check(westfall and westfall.toggle and westfall.indent == 0, "beasts are under their zone")
 check(not BookLine("beasts", "Sand Crab"), "zones start closed")
 ns.ToggleBookEntry(westfall.toggle)
-local hills = BookLine("beasts", "The Dagger Hills")
+local hills, hillsAt = BookLine("beasts", "The Dagger Hills")
 check(hills and hills.indent == 1, "then their subzone, open")
-local kind = BookLine("beasts", "Beast: Crab")
-check(kind and kind.indent == 1 and kind.toggle, "where the zone has no subzone, its kinds are right under it")
-local crab, at = BookLine("beasts", "Sand Crab")
-check(crab.indent == 2 and not crab.text:find("%d+%.%d"), "then the beast, with no position known")
-crab, at = nil, nil
+local elsewhere, elsewhereAt = BookLine("beasts", "Elsewhere in the zone")
+check(elsewhere and elsewhere.indent == 1 and elsewhereAt > hillsAt,
+    "beasts found outside any named area have an area of their own, last")
+lines = ns.BookLines("beasts")
+local kind = lines[elsewhereAt + 1]
+check(kind and kind.text:find("Beast  ", 1, true) and kind.indent == 2 and kind.toggle,
+    "grouped by creature type alone")
+local crab = lines[elsewhereAt + 2]
+check(crab and crab.text:find("Sand Crab  |cff999999(Crab)|r", 1, true) and crab.indent == 3
+    and not crab.text:find("%d+%.%d"), "then the beast, its family after its name, with no position known")
+crab = nil
+local at
+-- The crab under The Dagger Hills: the first one listed, with a position.
 local function SubzoneCrab()
     for i, line in ipairs(ns.BookLines("beasts")) do
-        if line.text:find("Sand Crab", 1, true) and line.indent == 3 then return line, i end
+        if line.text:find("Sand Crab", 1, true) and line.indent == 3 and line.text:find("%d+%.%d") then return line, i end
     end
 end
 crab = SubzoneCrab()
@@ -990,7 +1017,7 @@ check(BookLine("beasts", "Darkshore"), "a beast found in two zones is under both
 check(BookLine("beasts", "Elwynn Forest"), "fishing spots are listed too")
 
 ns.SetBeastView("kind")
-local beastKind, kindAt = BookLine("beasts", "Beast: Crab")
+local beastKind, kindAt = BookLine("beasts", "Beast  ")
 check(beastKind and beastKind.indent == 0, "by type, the kinds come first")
 check(BookLine("beasts", "Unknown type") and BookLine("beasts", "Fishing"), "with unknown kinds and fishing apart")
 check(not BookLine("beasts", "Sand Crab"), "kinds start closed")
@@ -1116,7 +1143,7 @@ Click("Bestiary")
 Fire("BAG_UPDATE_DELAYED")
 RunTimers()
 check(not Printed("could not be set up"), "the window draws without errors")
-check(book.clearAll and book.clearAll.shown and book.clearAll.label.text:find("Clear bestiary", 1, true),
+check(book.clearAll and book.clearAll.shown and rawget(book.clearAll, "text") and book.clearAll.text:find("Clear bestiary", 1, true),
     "the Bestiary tab has a clear-all button")
 Click("All")
 local filter
@@ -1190,8 +1217,9 @@ equal(ns.ShopList()[1], 2738, "and is back after a reload")
 -- Its clear button asks first.
 local function ClearButtonOf(text)
     for _, frame in ipairs(game.frames) do
-        local label = rawget(frame, "label")
-        if label and type(label.text) == "string" and label.text:find(text, 1, true) and frame.scripts.OnClick then
+        -- The clear buttons are the game's red buttons: their text is their own.
+        local label = rawget(frame, "text")
+        if type(label) == "string" and label:find(text, 1, true) and frame.scripts.OnClick then
             return frame
         end
     end
