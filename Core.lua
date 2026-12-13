@@ -36,6 +36,33 @@ local function Print(msg)
     print("|cff33ff99EasyRecipe|r: " .. msg)
 end
 ns.Print = Print
+--------------------------------------------------------------------------------
+-- The key binding (Bindings.xml): in the game's Key Bindings, under AddOns.
+-- Ctrl+K is set for it once, on the first login with it, when the key is free;
+-- changed or cleared there afterwards, it stays so.
+--------------------------------------------------------------------------------
+
+BINDING_HEADER_EASYRECIPE = "EasyRecipe"
+BINDING_NAME_EASYRECIPE_BOOK = L.BINDING_TOGGLE
+function EasyRecipe_ToggleBook() ns.Try(ns.ToggleBook) end
+
+local DEFAULT_KEY = "CTRL-K"
+
+function ns.SetDefaultBinding()
+    if ns.db.keySet or not (SetBinding and GetBindingAction and GetBindingKey) then return end
+    -- Bindings can't change in combat: the next login tries again.
+    if InCombatLockdown and InCombatLockdown() then return end
+    ns.db.keySet = true
+    if GetBindingKey("EASYRECIPE_BOOK") then return end
+    local taken = GetBindingAction(DEFAULT_KEY)
+    if taken and taken ~= "" then
+        Print(L.KEY_TAKEN:format("Ctrl+K", _G["BINDING_NAME_" .. taken] or taken))
+        return
+    end
+    if SetBinding(DEFAULT_KEY, "EASYRECIPE_BOOK") and SaveBindings and GetCurrentBindingSet then
+        SaveBindings(GetCurrentBindingSet())
+    end
+end
 
 -- The options panel, minimap button and welcome window are extras: one of them
 -- failing must not take the others, or the tooltip, down with it.
@@ -184,6 +211,7 @@ frame:SetScript("OnEvent", function(self, event, arg1, arg2)
         if ns.WarmRecipeNames then ns.WarmRecipeNames() end
         ns.Try(ns.SetupOptions)
         ns.Try(ns.SetupMinimap)
+        ns.Try(ns.SetDefaultBinding)
         if not ns.db.introShown then ns.Try(ns.ShowIntro) end
     elseif event == "NEW_RECIPE_LEARNED" then
         ns.OnRecipeLearned(arg1)
