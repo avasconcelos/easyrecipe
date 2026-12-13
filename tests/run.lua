@@ -1301,5 +1301,58 @@ EasyRecipeDB, EasyRecipeCharDB = nil, nil
 Login()
 check(Printed("no tooltip data API"), "missing tooltip API is reported, not an error")
 
+---------------------------------------------------------------------------
+-- The key binding
+---------------------------------------------------------------------------
+local function InstallBindings(bindings)
+    game.bindings, game.saved = bindings, 0
+    GetBindingAction = function(key) return game.bindings[key] or "" end
+    GetBindingKey = function(action)
+        for key, a in pairs(game.bindings) do
+            if a == action then return key end
+        end
+    end
+    SetBinding = function(key, action)
+        game.bindings[key] = action
+        return true
+    end
+    SaveBindings = function(set) game.saved = set end
+    GetCurrentBindingSet = function() return 2 end
+end
+
+local function BindingLogin(db, bindings)
+    ResetGame()
+    InstallGame()
+    InstallBindings(bindings)
+    EasyRecipeDB = db
+    return Login()
+end
+
+BindingLogin(nil, {})
+equal(game.bindings["CTRL-K"], "EASYRECIPE_BOOK", "Ctrl+K is set for it on the first login")
+equal(game.saved, 2, "and saved with the character's bindings")
+equal(BINDING_NAME_EASYRECIPE_BOOK, "Open or close the recipe book", "the Key Bindings list names it")
+check(type(EasyRecipe_ToggleBook) == "function", "and calls the addon's own function")
+
+BindingLogin({ keySet = true }, {})
+equal(game.bindings["CTRL-K"], nil, "once set, a key cleared in Key Bindings stays cleared")
+
+BindingLogin(nil, { ["CTRL-K"] = "SOMETHING_ELSE" })
+equal(game.bindings["CTRL-K"], "SOMETHING_ELSE", "a key already taken is left alone")
+check(Printed("Ctrl+K is already taken (SOMETHING_ELSE)"), "and it says so")
+
+BindingLogin(nil, { ["SHIFT-X"] = "EASYRECIPE_BOOK" })
+equal(game.bindings["CTRL-K"], nil, "a key already chosen for it is kept")
+
+ResetGame()
+InstallGame()
+InstallBindings({})
+game.combat = true
+EasyRecipeDB = nil
+Login()
+equal(game.bindings["CTRL-K"], nil, "nothing changes in combat")
+check(not EasyRecipeDB.keySet, "and the next login tries again")
+GetBindingAction, GetBindingKey, SetBinding, SaveBindings, GetCurrentBindingSet = nil, nil, nil, nil, nil
+
 io.write(("%d checks, %d failed\n"):format(checks, failures))
 os.exit(failures == 0 and 0 or 1)

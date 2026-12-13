@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="EASYRECIPE_BOOK" header="EASYRECIPE" category="ADDONS">
+        EasyRecipe_ToggleBook()
+    </Binding>
+</Bindings>

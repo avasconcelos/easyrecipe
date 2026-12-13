@@ -6,6 +6,8 @@ local L = {
     HINT = "open each of your profession windows once so your recipes can be recorded.",
     SCANNED = "%d known recipes recorded.",
     ENABLED = "recipes in tooltips enabled.",
+    BINDING_TOGGLE = "Open or close the recipe book",
+    KEY_TAKEN = "%s is already taken (%s): pick a key for the recipe book in Key Bindings, under AddOns.",
     DISABLED = "recipes in tooltips disabled.",
     MAX_SET = "showing up to %d recipes per tooltip.",
     MAX_USAGE = "usage: /easyrecipe max <number>",
@@ -113,6 +115,7 @@ local L = {
     INTRO_OK = "Got it",
     HELP = {
         "/easyrecipe book - open the recipe book",
+        "Ctrl+K - open or close the recipe book (Key Bindings, under AddOns, changes it)",
         "/easyrecipe config - open the options",
         "/easyrecipe on | off - show or hide the recipes in tooltips",
         "/easyrecipe max <number> - recipes shown per tooltip",
@@ -127,6 +130,8 @@ if GetLocale() == "ptBR" then
     L.HINT = "abra a janela de cada profissão uma vez para que suas receitas sejam registradas."
     L.SCANNED = "%d receitas conhecidas registradas."
     L.ENABLED = "receitas no tooltip ativadas."
+    L.BINDING_TOGGLE = "Abrir ou fechar o livro de receitas"
+    L.KEY_TAKEN = "%s j� est� em uso (%s): escolha uma tecla para o livro de receitas em Teclas de atalho, em AddOns."
     L.DISABLED = "receitas no tooltip desativadas."
     L.MAX_SET = "mostrando até %d receitas por tooltip."
     L.MAX_USAGE = "uso: /easyrecipe max <número>"
@@ -234,6 +239,7 @@ if GetLocale() == "ptBR" then
     L.INTRO_OK = "Entendi"
     L.HELP = {
         "/easyrecipe book - abre o livro de receitas",
+        "Ctrl+K - abre ou fecha o livro de receitas (d� pra trocar em Teclas de atalho, em AddOns)",
         "/easyrecipe config - abre as opções",
         "/easyrecipe on | off - mostra ou esconde as receitas no tooltip",
         "/easyrecipe max <número> - receitas mostradas por tooltip",
